@@ -33,3 +33,14 @@ Quatre Pull Requests volontairement défectueuses ont été ouvertes puis fermé
 
 4. **Faux secret (`Gitleaks`)** — un jeton factice `ghp_...` bloque `Detection de secrets (Gitleaks)` :
    ![Échec Gitleaks](docs/images/pr4-echec-gitleaks.png)
+
+### Pipeline de publication (`ci-main.yml`) et test de bout en bout
+
+- **Pourquoi `paths-ignore: ["deploy/**"]` ?** La dernière étape de `ci-main.yml` met à jour `deploy/staging/kustomization.yaml` et pousse sur `main`. Ignorer `deploy/**` empêche de déclencher une nouvelle exécution du build lorsque seuls les manifestes de déploiement changent (évite les boucles et les échecs sur tags immuables).
+- **Pourquoi `ignore-unfixed: true` sur Trivy ?** Les 2 vulnérabilités `CRITICAL` de Debian 12 (`libsqlite3-0` et `zlib1g`) n'ont pas de correctif disponible ; ignorer les failles sans correctif évite un blocage insoluble tout en bloquant immédiatement toute vulnérabilité critique corrigeable.
+- **Pourquoi les tags immuables dans ECR ?** Empêchent d'écraser une image déjà publiée pour un commit donné, garantissant la reproductibilité et la traçabilité (relancer le workflow sur le même SHA est volontairement refusé par ECR).
+- **Résultats du test de bout en bout (commit `80bfc29d...`)** :
+  - Image publiée sur ECR avec le SHA complet et digest identique à celui du Summary GitHub Actions.
+  - **SBOM CycloneDX (`sbom-cyclonedx.json`)** : 2 133 composants inventoriés (paquets OS/Python et fichiers de l'image).
+  - **Provenance SLSA v1 (`provenance.json`)** : relie l'image au dépôt `CoralieQUE/projet-devsecops-flask`, au commit `80bfc29d...`, au workflow `.github/workflows/ci-main.yml` et à l'URL exacte du run GitHub Actions.
+  - **Commit automatique GitOps** : `chore(staging): mettre a jour le tag vers <sha>` créé sur `main` sans redéclencher `ci-main.yml`.
