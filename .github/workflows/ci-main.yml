@@ -1,0 +1,98 @@
+name: CI Main
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "deploy/**"
+
+permissions:
+  contents: write
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: flask-demo
+
+jobs:
+  build-and-publish:
+    name: Build, Scan, SBOM et Provenance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Configurer les identifiants AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Se connecter a Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Configurer Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construire et publier l'image sur ECR
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          build-args: APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+
+      - name: Enregistrer et afficher le digest
+        run: |
+          IMAGE_REF="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.build.outputs.digest }}"
+          echo "IMAGE_REF=${IMAGE_REF}" >> "$GITHUB_ENV"
+          echo "### Image publiee sur Amazon ECR" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Tag** : \`${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Digest** : \`${{ steps.build.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Reference** : \`${IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Scanner l'image publiee avec Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          format: table
+          severity: CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Generer la SBOM au format CycloneDX
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.IMAGE_REF }}
+          format: cyclonedx-json
+          artifact-name: sbom-cyclonedx.json
+
+      - name: Extraire l'attestation de provenance depuis ECR
+        run: |
+          docker buildx imagetools inspect "${{ env.IMAGE_REF }}" --format '{{ json .Provenance }}' > provenance.json
+
+      - name: Deposer la provenance comme artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: provenance
+          path: provenance.json
+
+      - name: Mettre a jour le tag dans deploy/staging/kustomization.yaml
+        run: |
+          yq -i ".images[0].newTag = \"${GITHUB_SHA}\"" deploy/staging/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/staging/kustomization.yaml
+          if git diff --cached --quiet; then
+            echo "Aucun changement a commiter."
+          else
+            git commit -m "chore(staging): mettre a jour le tag vers ${GITHUB_SHA}"
+            git push
+          fi
