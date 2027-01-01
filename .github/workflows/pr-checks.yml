@@ -1,0 +1,90 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests et couverture
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Configurer Python 3.11 avec cache pip
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "app/requirements-dev.txt"
+
+      - name: Installer les dependances de developpement
+        run: pip install -r app/requirements-dev.txt
+
+      - name: Verifier le lint avec ruff
+        run: ruff check app
+
+      - name: Lancer pytest avec couverture minimale de 80%
+        run: pytest app --cov=app --cov-report=term --cov-fail-under=80
+
+  security:
+    name: Analyse de securite (Bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Configurer Python 3.11 avec cache pip
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "app/requirements-dev.txt"
+
+      - name: Installer les dependances de developpement
+        run: pip install -r app/requirements-dev.txt
+
+      - name: Analyser le code Python avec Bandit
+        run: bandit -r app -x app/test_app.py
+
+  dependencies:
+    name: Audit des dependances (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Configurer Python 3.11 avec cache pip
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "app/requirements-dev.txt"
+
+      - name: Installer les dependances de developpement
+        run: pip install -r app/requirements-dev.txt
+
+      - name: Auditer app/requirements.txt avec pip-audit
+        run: pip-audit -r app/requirements.txt
+
+  secrets:
+    name: Detection de secrets (Gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Recuperer tout l'historique Git
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scanner les secrets avec Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
