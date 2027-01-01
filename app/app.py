@@ -1,4 +1,5 @@
 import os
+import subprocess
 from flask import Flask, jsonify
 
 app = Flask(__name__)
@@ -17,3 +18,7 @@ def healthz():
 @app.get("/info")
 def info():
     return jsonify(app="flask-demo", status="running"), 200
+
+
+def commande_risquee():
+    return subprocess.run("ls", shell=True)
